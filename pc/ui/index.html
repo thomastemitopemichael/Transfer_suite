@@ -1,1 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transfer</title>
+<style>
+  :root {
+    --bg: #f3f4f9; --card: #ffffff; --text: #1b1d24; --muted: #6a7080; --accent: #3f6fe0;
+    --line: #e1e4ec; --ok: #1f9d55; --bad: #c0392b; --sel: rgba(63,111,224,.16);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12141a; --card: #1b1e27; --text: #eceef4; --muted: #9aa1b3; --line: #2a2e3a;
+            --accent: #7c9cf0; --sel: rgba(124,156,240,.22); }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
+         display: flex; flex-direction: column; user-select: none; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+  header h1 { font-size: 17px; margin: 0; flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border: 1px solid var(--line);
+          border-radius: 999px; background: var(--card); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .chip.on .dot { background: var(--ok); }
+  button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line);
+           border-radius: 8px; padding: 4px 11px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 16px 8px; }
+  .pane { background: var(--card); border: 1px solid var(--line); border-radius: 12px; display: flex;
+          flex-direction: column; min-width: 0; min-height: 0; }
+  .pane.active { border-color: var(--accent); }
+  .pane.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  .bar { display: flex; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); }
+  .bar .title { font-weight: 600; min-width: 48px; }
+  .crumbs { flex: 1; display: flex; gap: 2px; align-items: center; overflow: hidden; white-space: nowrap; direction: rtl; text-align: left; }
+  .crumbs > * { direction: ltr; }
+  .crumb { cursor: pointer; padding: 1px 4px; border-radius: 5px; }
+  .crumb:hover { background: var(--sel); }
+  .sep { color: var(--muted); }
+  input[type=text], input[type=search] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+          border-radius: 8px; padding: 4px 8px; min-width: 0; user-select: text; }
+  .bar input { width: 130px; }
+  .list { flex: 1; overflow: auto; min-height: 0; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line); cursor: default; }
+  .row.sel { background: var(--sel); }
+  .row.dropRow { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row .ico { width: 30px; height: 30px; flex: none; display: grid; place-items: center; font-size: 20px; }
+  .row .ico img { width: 30px; height: 30px; object-fit: cover; border-radius: 4px; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .size { color: var(--muted); font-size: 12px; flex: none; }
+  .empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); max-width: 340px; }
+  .err { color: var(--bad); }
+  .foot { padding: 4px 10px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); min-height: 24px; }
+  #queue { margin: 0 16px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; max-height: 210px;
+           display: flex; flex-direction: column; }
+  #queue.collapsed .qbody { display: none; }
+  .qhead { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+  .qhead strong { flex: 1; }
+  .qbody { overflow: auto; padding: 0 10px 8px; }
+  .qrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 6px 0; border-top: 1px solid var(--line); align-items: center; }
+  .qrow .qname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qrow .qinfo { color: var(--muted); font-size: 12px; grid-column: 1; }
+  .qrow .qbtn { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; }
+  .bar2 { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; grid-column: 1; }
+  .bar2 > div { height: 100%; background: var(--accent); }
+  #menu { position: fixed; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 4px; min-width: 170px; display: none; }
+  #menu div { padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  #menu div:hover { background: var(--sel); }
+  #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  #menu .off { opacity: .4; pointer-events: none; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); padding: 18px; max-width: 460px; }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog h2 { margin: 0 0 8px; font-size: 16px; }
+  dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .qr { background: #fff; border-radius: 10px; padding: 8px; margin: 10px auto; width: 240px; }
+  .qr svg { width: 100%; height: auto; display: block; }
+  .dev { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .dev span.grow { flex: 1; }
+  .muted { color: var(--muted); }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #222; color: #fff;
+           padding: 8px 14px; border-radius: 10px; display: none; z-index: 80; max-width: 70vw; }
+  #toast.bad { background: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Transfer</h1>
+  <div id="chip" class="chip"><span class="dot"></span><span id="chipText">Waiting for phone</span></div>
+  <button id="devBtn">Phones</button>
+</header>
 
+<main>
+  <section class="pane" id="paneL"></section>
+  <section class="pane" id="paneR"></section>
+</main>
+
+<section id="queue">
+  <div class="qhead">
+    <strong id="qtitle">Transfers</strong>
+    <button id="qclear">Clear finished</button>
+    <button id="qtoggle">Hide</button>
+  </div>
+  <div class="qbody" id="qbody"></div>
+</section>
+
+<div id="menu"></div>
+<div id="toast"></div>
+
+<dialog id="devDlg">
+  <h2>Pair a phone</h2>
+  <div class="muted">Open Transfer on the phone and scan this code. After scanning, approve the phone here.</div>
+  <div class="qr" id="qr"></div>
+  <div class="muted" id="addr" style="text-align:center"></div>
+  <h2 style="margin-top:16px">Paired phones</h2>
+  <div id="devList"></div>
+  <div class="muted" id="dest" style="margin-top:10px;word-break:break-all"></div>
+  <div class="actions"><button id="devClose">Close</button></div>
+</dialog>
+
+<dialog id="approveDlg">
+  <h2>Allow this phone?</h2>
+  <div id="approveText"></div>
+  <div class="muted" style="margin-top:6px">It will be able to browse this PC and send files to it until you remove it.</div>
+  <div class="actions"><button id="denyBtn">Deny</button><button id="allowBtn" class="primary">Allow</button></div>
+</dialog>
+
+<dialog id="inputDlg">
+  <h2 id="inputTitle"></h2>
+  <input type="text" id="inputField" style="width:100%">
+  <div class="actions"><button id="inputCancel">Cancel</button><button id="inputOk" class="primary">OK</button></div>
+</dialog>
+
+<dialog id="confirmDlg">
+  <h2 id="confirmTitle"></h2>
+  <div id="confirmText"></div>
+  <div class="actions"><button id="confirmNo">Cancel</button><button id="confirmYes" class="danger">Delete</button></div>
+</dialog>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ helpers
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid != null) el.append(kid);
+  return el;
+}
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"]; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(n < 10 ? 1 : 0) + " " + u[i];
+}
+function fmtEta(sec) {
+  if (sec == null || sec < 0) return "";
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m left" : m + ":" + String(s).padStart(2, "0") + " left";
+}
+let toastTimer;
+function toast(msg, bad) {
+  const t = $("toast"); t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.style.display = "none"), bad ? 5000 : 2500);
+}
+const ext = (n) => (n.lastIndexOf(".") > 0 ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
+const IMG = new Set(["jpg","jpeg","png","gif","webp","bmp","heic"]);
+const VID = new Set(["mp4","mkv","mov","avi","webm","3gp"]);
+const hasThumb = (e) => !e.dir && (IMG.has(ext(e.name)) || VID.has(ext(e.name)));
+
+function crumbs(path) {
+  if (!path) return [];
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(sep).filter(Boolean);
+  const out = [];
+  if (sep === "/") out.push(["/", "/"]);
+  let acc = "";
+  parts.forEach((p, i) => {
+    if (sep === "/") acc = acc.replace(/\/$/, "") + "/" + p;
+    else acc = i === 0 ? p + "\\" : acc.replace(/\\$/, "") + "\\" + p;
+    out.push([p, acc]);
+  });
+  return out;
+}
+
+function ask(title, initial) {
+  return new Promise((resolve) => {
+    const dlg = $("inputDlg"), f = $("inputField");
+    $("inputTitle").textContent = title; f.value = initial || "";
+    const done = (v) => { dlg.close(); $("inputOk").onclick = $("inputCancel").onclick = f.onkeydown = null; resolve(v); };
+    $("inputOk").onclick = () => done(f.value.trim() || null);
+    $("inputCancel").onclick = () => done(null);
+    f.onkeydown = (e) => { if (e.key === "Enter") done(f.value.trim() || null); };
+    dlg.addEventListener("cancel", () => resolve(null), { once: true });
+    dlg.showModal(); f.focus(); f.select();
+  });
+}
+function confirmDelete(count, names) {
+  return new Promise((resolve) => {
+    const dlg = $("confirmDlg");
+    $("confirmTitle").textContent = "Delete " + count + (count === 1 ? " item?" : " items?");
+    $("confirmText").textContent = count === 1 ? names[0] : names.slice(0, 3).join(", ") + (count > 3 ? ", …" : "");
+    const done = (v) => { dlg.close(); resolve(v); };
+    $("confirmYes").onclick = () => done(true);
+    $("confirmNo").onclick = () => done(false);
+    dlg.addEventListener("cancel", () => resolve(false), { once: true });
+    dlg.showModal();
+  });
+}
+
+// ------------------------------------------------------------------ the two file systems
+const api = {
+  pc: {
+    list: (p) => invoke("pc_list", { path: p }),
+    search: (p, q) => invoke("pc_search", { root: p, query: q }),
+    mkdir: (p, n) => invoke("pc_mkdir", { parent: p, name: n }),
+    rename: (p, n) => invoke("pc_rename", { path: p, newName: n }),
+    del: (ps) => invoke("pc_delete", { paths: ps }),
+  },
+  phone: {
+    list: (p) => invoke("phone_call", { op: "list", args: { path: p } }),
+    search: (p, q) => invoke("phone_call", { op: "search", args: { path: p, query: q } }),
+    mkdir: (p, n) => invoke("phone_call", { op: "mkdir", args: { path: p, name: n } }),
+    rename: (p, n) => invoke("phone_call", { op: "rename", args: { path: p, new_name: n } }),
+    del: (ps) => invoke("phone_call", { op: "delete", args: { paths: ps } }),
+  },
+};
+
+let phoneOnline = false;
+let clip = null;          // { side, paths }
+let dragSide = null;
+let activePane = null;
+
+// Thumbnails for phone photos and videos, fetched lazily, two at a time.
+const thumbCache = new Map();
+const thumbQueue = [];
+let thumbBusy = 0;
+function wantThumb(path, el) {
+  if (thumbCache.has(path)) { applyThumb(el, thumbCache.get(path)); return; }
+  thumbQueue.push({ path, el }); pumpThumbs();
+}
+function applyThumb(el, url) {
+  if (!url || !el.isConnected) return;
+  el.replaceChildren(h("img", { src: url, alt: "" }));
+}
+async function pumpThumbs() {
+  while (thumbBusy < 2 && thumbQueue.length) {
+    const job = thumbQueue.shift(); thumbBusy++;
+    (async () => {
+      try {
+        const r = await invoke("phone_call", { op: "thumb", args: { path: job.path, size: 96 } });
+        const url = "data:" + r.mime + ";base64," + r.data;
+        thumbCache.set(job.path, url); applyThumb(job.el, url);
+      } catch (e) { thumbCache.set(job.path, null); }
+      finally { thumbBusy--; pumpThumbs(); }
+    })();
+  }
+}
+const io = new IntersectionObserver((items) => {
+  for (const it of items) if (it.isIntersecting) {
+    io.unobserve(it.target);
+    wantThumb(it.target.dataset.path, it.target);
+  }
+}, { rootMargin: "120px" });
+
+// ------------------------------------------------------------------ a pane
+class Pane {
+  constructor(side, root, title) {
+    this.side = side; this.root = root; this.title = title;
+    this.path = ""; this.parent = null; this.entries = []; this.view = [];
+    this.sel = new Set(); this.anchor = null; this.searching = false; this.query = ""; this.seq = 0;
+    this.build();
+  }
+  build() {
+    this.up = h("button", { text: "↑", title: "Up", onclick: () => this.parent && this.go(this.parent) });
+    this.crumbEl = h("div", { class: "crumbs" });
+    this.search = h("input", { type: "search", placeholder: "Search" });
+    this.search.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") this.runSearch(this.search.value.trim());
+      if (e.key === "Escape") { this.search.value = ""; if (this.searching) this.refresh(); }
+    });
+    const bar = h("div", { class: "bar" },
+      h("span", { class: "title", text: this.title }), this.up, this.crumbEl, this.search,
+      h("button", { text: "New folder", onclick: () => this.newFolder() }),
+      h("button", { text: "⟳", title: "Refresh", onclick: () => this.refresh() }));
+    this.listEl = h("div", { class: "list", tabindex: "0" });
+    this.foot = h("div", { class: "foot" });
+    this.root.append(bar, this.listEl, this.foot);
+
+    this.root.addEventListener("mousedown", () => setActive(this));
+    this.listEl.addEventListener("contextmenu", (e) => { if (e.target === this.listEl) { e.preventDefault(); this.sel.clear(); this.updateSel(); showMenu(e, this); } });
+    this.listEl.addEventListener("click", (e) => { if (e.target === this.listEl) { this.sel.clear(); this.updateSel(); } });
+    this.listEl.addEventListener("dragover", (e) => this.canDrop() && (e.preventDefault(), this.root.classList.add("drop")));
+    this.listEl.addEventListener("dragleave", (e) => { if (e.target === this.listEl) this.root.classList.remove("drop"); });
+    this.listEl.addEventListener("drop", (e) => { e.preventDefault(); this.root.classList.remove("drop"); this.dropOn(this.path); });
+  }
+  canDrop() { return dragSide && dragSide !== this.side; }
+  dropOn(dest) {
+    if (!this.canDrop()) return;
+    const data = dragPaths; dragSide = null;
+    transfer(data.side, data.paths, dest);
+  }
+  message(text, bad) {
+    this.listEl.replaceChildren(h("div", { class: "empty" + (bad ? " err" : ""), text }));
+    this.foot.textContent = ""; this.entries = []; this.view = [];
+  }
+  async go(path) { this.search.value = ""; return this.load(path); }
+  async refresh() { this.search.value = ""; return this.load(this.path); }
+  async load(path) {
+    if (this.side === "phone" && !phoneOnline) { this.message("Phone not connected. Open Transfer on your phone."); this.renderCrumbs(""); return; }
+    const seq = ++this.seq;
+    try {
+      const r = await api[this.side].list(path);
+      if (seq !== this.seq) return;
+      this.path = r.path; this.parent = r.parent; this.entries = r.entries;
+      this.searching = false; this.sel.clear(); this.anchor = null; this.render();
+    } catch (e) { if (seq === this.seq) this.message(String(e), true); }
+  }
+  async runSearch(q) {
+    if (!q) return this.refresh();
+    const seq = ++this.seq;
+    this.foot.textContent = "Searching…";
+    try {
+      const r = await api[this.side].search(this.path, q);
+      if (seq !== this.seq) return;
+      this.entries = r.entries; this.searching = true; this.sel.clear(); this.render();
+      this.foot.textContent = r.entries.length + " result" + (r.entries.length === 1 ? "" : "s") + (r.entries.length >= 300 ? " (showing first 300)" : "");
+    } catch (e) { this.message(String(e), true); }
+  }
+  renderCrumbs(path) {
+    this.crumbEl.replaceChildren();
+    crumbs(path).forEach(([label, full], i) => {
+      if (i) this.crumbEl.append(h("span", { class: "sep", text: "›" }));
+      this.crumbEl.append(h("span", { class: "crumb", text: label, onclick: () => this.go(full) }));
+    });
+    this.up.disabled = !this.parent || this.searching;
+  }
+  render() {
+    this.renderCrumbs(this.path);
+    this.view = this.entries;
+    if (!this.view.length) { this.message(this.searching ? "No matches." : "This folder is empty."); this.renderCrumbs(this.path); return; }
+    const frag = document.createDocumentFragment();
+    this.view.forEach((e, i) => frag.append(this.row(e, i)));
+    this.listEl.replaceChildren(frag);
+    if (!this.searching) this.foot.textContent = this.entries.length + " items";
+    this.updateSel();
+  }
+  row(e, i) {
+    const ico = h("div", { class: "ico", text: e.dir ? "📁" : "📄" });
+    if (this.side === "phone" && hasThumb(e)) { ico.dataset.path = e.path; io.observe(ico); }
+    const sub = this.searching ? h("div", { class: "sub", text: e.path }) : null;
+    const row = h("div", { class: "row", draggable: "true", "data-i": String(i) },
+      ico, h("div", { class: "main" }, h("div", { class: "name", text: e.name, title: e.name }), sub),
+      h("div", { class: "size", text: e.dir ? "" : fmtSize(e.size) }));
+    row.addEventListener("click", (ev) => this.click(ev, i));
+    row.addEventListener("dblclick", () => { setActive(this); this.open(e); });
+    row.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.anchor = i; this.updateSel(); }
+      showMenu(ev, this);
+    });
+    row.addEventListener("dragstart", (ev) => {
+      if (!this.sel.has(e.path)) { this.sel = new Set([e.path]); this.updateSel(); }
+      dragSide = this.side; dragPaths = { side: this.side, paths: [...this.sel] };
+      ev.dataTransfer.setData("text/plain", "transfer"); ev.dataTransfer.effectAllowed = "copy";
+    });
+    row.addEventListener("dragend", () => { dragSide = null; document.querySelectorAll(".drop,.dropRow").forEach((x) => x.classList.remove("drop", "dropRow")); });
+    if (e.dir) {
+      row.addEventListener("dragover", (ev) => { if (this.canDrop()) { ev.preventDefault(); ev.stopPropagation(); row.classList.add("dropRow"); } });
+      row.addEventListener("dragleave", () => row.classList.remove("dropRow"));
+      row.addEventListener("drop", (ev) => { ev.preventDefault(); ev.stopPropagation(); row.classList.remove("dropRow"); this.root.classList.remove("drop"); this.dropOn(e.path); });
+    }
+    return row;
+  }
+  click(ev, i) {
+    setActive(this);
+    const p = this.view[i].path;
+    if (ev.shiftKey && this.anchor != null) {
+      const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
+      this.sel = new Set(this.view.slice(a, b + 1).map((x) => x.path));
+    } else if (ev.ctrlKey || ev.metaKey) {
+      this.sel.has(p) ? this.sel.delete(p) : this.sel.add(p); this.anchor = i;
+    } else { this.sel = new Set([p]); this.anchor = i; }
+    this.updateSel();
+  }
+  updateSel() {
+    this.listEl.querySelectorAll(".row").forEach((r) => r.classList.toggle("sel", this.sel.has(this.view[+r.dataset.i]?.path)));
+    if (this.sel.size) this.foot.textContent = this.sel.size + " selected";
+    else if (!this.searching) this.foot.textContent = this.entries.length ? this.entries.length + " items" : "";
+  }
+  open(e) { if (e.dir) this.go(e.path); }
+  selectAll() { this.sel = new Set(this.view.map((x) => x.path)); this.updateSel(); }
+  selected() { return this.view.filter((x) => this.sel.has(x.path)); }
+
+  copy() {
+    if (!this.sel.size) return;
+    clip = { side: this.side, paths: [...this.sel] };
+    toast("Copied " + clip.paths.length + (clip.paths.length === 1 ? " item" : " items") + ". Click the other pane and paste.");
+  }
+  paste() {
+    if (!clip) return toast("Nothing copied yet");
+    if (clip.side === this.side) return toast("Open the other pane and paste there", true);
+    transfer(clip.side, clip.paths, this.path);
+  }
+  async newFolder() {
+    const name = await ask("New folder name", ""); if (!name) return;
+    try { await api[this.side].mkdir(this.path, name); await this.refresh(); } catch (e) { toast(String(e), true); }
+  }
+  async rename() {
+    const items = this.selected(); if (items.length !== 1) return;
+    const name = await ask("Rename", items[0].name); if (!name || name === items[0].name) return;
+    try { await api[this.side].rename(items[0].path, name); await this.refresh(); } catch (e) { toast(String(e), true); }
+  }
+  async remove() {
+    const items = this.selected(); if (!items.length) return;
+    if (!(await confirmDelete(items.length, items.map((x) => x.name)))) return;
+    try { await api[this.side].del(items.map((x) => x.path)); await this.refresh(); } catch (e) { toast(String(e), true); await this.refresh(); }
+  }
+}
+let dragPaths = null;
+
+const pcPane = new Pane("pc", $("paneL"), "This PC");
+const phonePane = new Pane("phone", $("paneR"), "Phone");
+function setActive(p) {
+  activePane = p;
+  [pcPane, phonePane].forEach((x) => x.root.classList.toggle("active", x === p));
+}
+setActive(pcPane);
+
+async function transfer(fromSide, paths, destPath) {
+  if (!phoneOnline) return toast("The phone is not connected", true);
+  try {
+    const op = fromSide === "pc" ? "fetch" : "send";
+    await invoke("phone_call", { op, args: { paths, dest: destPath } });
+    toast("Sending " + paths.length + (paths.length === 1 ? " item" : " items") + " …");
+    pollTransfers();
+  } catch (e) { toast(String(e), true); }
+}
+
+// ------------------------------------------------------------------ context menu
+const menu = $("menu");
+function showMenu(ev, pane) {
+  setActive(pane);
+  const n = pane.sel.size, only = pane.selected()[0];
+  const canPaste = clip && clip.side !== pane.side;
+  const items = [
+    ["Open", n === 1 && only?.dir, () => pane.open(only)],
+    ["Copy", n > 0, () => pane.copy()],
+    ["Paste here", canPaste, () => pane.paste()],
+    null,
+    ["Rename", n === 1, () => pane.rename()],
+    ["Delete", n > 0, () => pane.remove()],
+    null,
+    ["New folder", true, () => pane.newFolder()],
+    ["Refresh", true, () => pane.refresh()],
+  ];
+  menu.replaceChildren();
+  for (const it of items) {
+    if (!it) { menu.append(h("hr")); continue; }
+    menu.append(h("div", { class: it[1] ? "" : "off", text: it[0], onclick: () => { hideMenu(); it[2](); } }));
+  }
+  menu.style.display = "block";
+  menu.style.left = Math.min(ev.clientX, innerWidth - 190) + "px";
+  menu.style.top = Math.min(ev.clientY, innerHeight - menu.offsetHeight - 8) + "px";
+}
+function hideMenu() { menu.style.display = "none"; }
+document.addEventListener("mousedown", (e) => { if (!menu.contains(e.target)) hideMenu(); });
+document.addEventListener("scroll", hideMenu, true);
+
+// ------------------------------------------------------------------ keyboard
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || document.querySelector("dialog[open]")) return;
+  const p = activePane; if (!p) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); p.copy(); }
+  else if (mod && e.key.toLowerCase() === "v") { e.preventDefault(); p.paste(); }
+  else if (mod && e.key.toLowerCase() === "a") { e.preventDefault(); p.selectAll(); }
+  else if (e.key === "Delete") { e.preventDefault(); p.remove(); }
+  else if (e.key === "F2") { e.preventDefault(); p.rename(); }
+  else if (e.key === "Enter") { const s = p.selected(); if (s.length === 1) p.open(s[0]); }
+  else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) { if (p.parent) p.go(p.parent); }
+  else if (e.key === "F5") { e.preventDefault(); p.refresh(); }
+});
+
+// ------------------------------------------------------------------ transfer queue
+let lastDoneSig = "";
+let queueItems = [];
+async function control(op, id) {
+  try { await invoke("phone_call", { op, args: { tid: id } }); pollTransfers(); } catch (e) { toast(String(e), true); }
+}
+async function pollTransfers() {
+  try { queueItems = await invoke("transfers"); } catch (e) { return; }
+  const active = queueItems.filter((t) => t.status === "Sending" || t.status === "Queued").length;
+  $("qtitle").textContent = "Transfers" + (queueItems.length ? " (" + active + " active)" : "");
+  $("qclear").disabled = !queueItems.some((t) => t.status === "Done");
+  const body = $("qbody");
+  if (!queueItems.length) body.replaceChildren(h("div", { class: "muted", style: "padding:8px 0", text: "Drag files between the panes, or copy and paste. Progress shows here." }));
+  else body.replaceChildren(...queueItems.slice().reverse().slice(0, 60).map(qrow));
+  const sig = queueItems.map((t) => t.id + ":" + (t.status === "Done" ? "d" : "")).join(",");
+  if (sig !== lastDoneSig) {
+    if (lastDoneSig !== "") { if (!pcPane.searching) pcPane.load(pcPane.path); if (!phonePane.searching && phoneOnline) phonePane.load(phonePane.path); }
+    lastDoneSig = sig;
+  }
+}
+function qrow(t) {
+  const pct = t.size > 0 ? Math.min(100, Math.round((t.sent / t.size) * 100)) : 0;
+  const dir = t.dir === "Up" ? "Phone → PC" : "PC → Phone";
+  let info = dir + " · ";
+  if (t.status === "Sending") info += pct + "% · " + (t.speed > 0 ? fmtSize(t.speed) + "/s · " : "") + fmtEta(t.eta);
+  else if (t.status === "Done") info += "Done · " + fmtSize(t.size);
+  else if (t.status === "Failed") info += "Failed: " + (t.error || "error");
+  else info += t.status;
+  const btns = h("div", { class: "qbtn" });
+  const add = (label, op, cls) => btns.append(h("button", { text: label, class: cls || "", onclick: () => control(op, t.id) }));
+  if (t.status === "Sending" || t.status === "Queued") { add("Pause", "t_pause"); add("Cancel", "t_cancel", "danger"); }
+  else if (t.status === "Paused") { add("Resume", "t_resume"); add("Cancel", "t_cancel", "danger"); }
+  else if (t.status === "Failed" || t.status === "Canceled") add("Retry", "t_retry");
+  const row = h("div", { class: "qrow" }, h("div", { class: "qname", text: t.name, title: t.name }), btns, h("div", { class: "qinfo", text: info }));
+  if (t.status === "Sending" || t.status === "Paused") row.append(h("div", { class: "bar2" }, h("div", { style: "width:" + pct + "%" })));
+  return row;
+}
+$("qclear").onclick = () => control("t_clear", 0);
+$("qtoggle").onclick = () => { const q = $("queue"); q.classList.toggle("collapsed"); $("qtoggle").textContent = q.classList.contains("collapsed") ? "Show" : "Hide"; };
+
+// ------------------------------------------------------------------ status, devices, notifications
+async function notify(title, body) {
+  try {
+    const n = window.__TAURI__.notification;
+    let ok = await n.isPermissionGranted();
+    if (!ok) ok = (await n.requestPermission()) === "granted";
+    if (ok) n.sendNotification({ title, body });
+  } catch (e) { /* notifications are optional */ }
+}
+
+let lastReceived = -1;
+async function pollReceived() {
+  try {
+    const list = await invoke("received");
+    if (lastReceived >= 0 && list.length > lastReceived) {
+      const fresh = list.slice(lastReceived);
+      notify("File received", fresh.length === 1 ? fresh[0].name : fresh.length + " files received");
+    }
+    lastReceived = list.length;
+  } catch (e) { /* ignore */ }
+}
+
+let approvalShown = null;
+async function pollDevices() {
+  try {
+    const d = await invoke("devices");
+    const dlg = $("approveDlg");
+    const p = d.pending[0];
+    if (p && approvalShown !== p.id) {
+      approvalShown = p.id;
+      $("approveText").textContent = "“" + p.name + "” wants to connect to this PC.";
+      const decide = (allow) => { dlg.close(); invoke("approve_device", { id: p.id, allow }); };
+      $("allowBtn").onclick = () => decide(true);
+      $("denyBtn").onclick = () => decide(false);
+      if (!dlg.open) dlg.showModal();
+      notify("Approve a phone", "“" + p.name + "” wants to connect.");
+    } else if (!p) {
+      if (dlg.open) dlg.close();
+      approvalShown = null;
+    }
+    renderDevices(d.paired);
+  } catch (e) { /* ignore */ }
+}
+function renderDevices(paired) {
+  const box = $("devList");
+  if (!paired.length) { box.replaceChildren(h("div", { class: "muted", text: "No phones paired yet." })); return; }
+  box.replaceChildren(...paired.map((d) => h("div", { class: "dev" },
+    h("span", { class: "grow", text: d.name + (d.connected ? " (connected)" : "") }),
+    h("span", { class: "muted", text: d.last_seen ? new Date(d.last_seen).toLocaleDateString() : "" }),
+    h("button", { text: "Remove", class: "danger", onclick: async () => {
+      if (await confirmDelete(1, ["Remove “" + d.name + "”? It will need to be paired and approved again."])) { await invoke("revoke_device", { id: d.id }); pollDevices(); }
+    } }))));
+}
+$("devBtn").onclick = () => $("devDlg").showModal();
+$("devClose").onclick = () => $("devDlg").close();
+
+async function pollStatus() {
+  try {
+    const s = await invoke("status");
+    $("chip").className = "chip" + (s.connected ? " on" : "");
+    $("chipText").textContent = s.connected ? "Connected to " + (s.device || "phone") : "Waiting for phone";
+    phonePane.title = s.device || "Phone";
+    phonePane.root.querySelector(".title").textContent = s.connected ? (s.device || "Phone") : "Phone";
+    if (s.connected !== phoneOnline) {
+      phoneOnline = s.connected;
+      if (phoneOnline) { thumbCache.clear(); phonePane.load(""); }
+      else { phonePane.message("Phone not connected. Open Transfer on your phone."); phonePane.parent = null; phonePane.renderCrumbs(""); }
+    }
+  } catch (e) { /* ignore */ }
+}
+
+(async () => {
+  const p = await invoke("pairing_info");
+  $("qr").innerHTML = p.qr_svg;
+  $("addr").textContent = p.name + " · " + p.host + ":" + p.port;
+  $("dest").textContent = "Files from the phone's Send button are saved to " + p.dest;
+  pcPane.load("");
+  phonePane.message("Phone not connected. Open Transfer on your phone.");
+  await pollStatus(); await pollDevices(); await pollReceived(); await pollTransfers();
+  if (!$("devList").querySelector(".dev")) $("devDlg").showModal();
+  setInterval(pollStatus, 1500); setInterval(pollDevices, 1500);
+  setInterval(pollReceived, 1500); setInterval(pollTransfers, 1000);
+})();
+</script>
+</body>
+</html>
