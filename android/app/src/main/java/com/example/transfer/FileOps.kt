@@ -22,6 +22,31 @@ object FileOps {
     private val IMAGES = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic")
     private val VIDEOS = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp")
 
+    private val AUDIO = setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+    private val DOCS = setOf("doc", "docx", "txt", "rtf", "odt", "md")
+    private val SHEETS = setOf("xls", "xlsx", "csv", "ods")
+    private val SLIDES = setOf("ppt", "pptx", "odp")
+    private val ARCHIVES = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz")
+    private val CODE = setOf("json", "xml", "html", "css", "js", "ts", "kt", "java", "py", "rs", "c", "cpp", "sh", "yml", "yaml")
+
+    /** One emoji that tells the kind of file at a glance. */
+    fun iconFor(name: String, dir: Boolean): String {
+        if (dir) return "\uD83D\uDCC1"
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            in IMAGES -> "\uD83D\uDDBC\uFE0F"
+            in VIDEOS -> "\uD83C\uDFAC"
+            in AUDIO -> "\uD83C\uDFB5"
+            "pdf" -> "\uD83D\uDCD5"
+            in DOCS -> "\uD83D\uDCDD"
+            in SHEETS -> "\uD83D\uDCCA"
+            in SLIDES -> "\uD83D\uDCFD\uFE0F"
+            in ARCHIVES -> "\uD83D\uDDDC\uFE0F"
+            "apk" -> "\uD83E\uDD16"
+            in CODE -> "\uD83E\uDDFE"
+            else -> "\uD83D\uDCC4"
+        }
+    }
+
     fun isMedia(name: String): Boolean {
         val e = name.substringAfterLast('.', "").lowercase()
         return e in IMAGES || e in VIDEOS

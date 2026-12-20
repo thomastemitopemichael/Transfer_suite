@@ -105,10 +105,16 @@ fun AppScreen(app: TransferApp) {
     val localFs = remember { LocalFs(ctx) }
     val pcFs = remember { PcFs(conn) }
 
+    val version = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
+    var lastDone by remember { mutableIntStateOf(0) }
     val doneCount = items.count { it.status == TStatus.Done }
     val activeCount = items.count { it.status == TStatus.Queued || it.status == TStatus.Sending }
     // When a transfer finishes, folders on screen may have changed.
     LaunchedEffect(doneCount) {
+        if (doneCount > lastDone) Toast.makeText(ctx, "Transfer finished", Toast.LENGTH_SHORT).show()
+        lastDone = doneCount
         if (doneCount > 0) {
             phone.reload()
             pc.reload()
@@ -213,6 +219,7 @@ fun AppScreen(app: TransferApp) {
             FilterChip(selected = simple, onClick = { simple = true; app.store.simpleMode = true }, label = { Text("Simple") })
             FilterChip(selected = !simple, onClick = { simple = false; app.store.simpleMode = false }, label = { Text("Pro") })
             Spacer(Modifier.weight(1f))
+            if (version.isNotEmpty()) Text("v$version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
             TextButton(onClick = ::startScan) { Text("Re-pair") }
         }
 

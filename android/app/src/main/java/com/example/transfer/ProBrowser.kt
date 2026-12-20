@@ -395,7 +395,7 @@ private fun EntryRow(e: Entry, selected: Boolean, thumbs: Boolean, showPath: Boo
             Thumb(e.path, Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)))
         } else {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                Text(if (e.dir) "\uD83D\uDCC1" else "\uD83D\uDCC4", fontSize = 24.sp)
+                Text(FileOps.iconFor(e.name, e.dir), fontSize = 24.sp)
             }
         }
         Column(Modifier.weight(1f)) {
@@ -421,7 +421,7 @@ private fun EntryCell(e: Entry, selected: Boolean, thumbs: Boolean, onClick: () 
             Thumb(e.path, box)
         } else {
             Box(box.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Text(if (e.dir) "\uD83D\uDCC1" else "\uD83D\uDCC4", fontSize = 36.sp)
+                Text(FileOps.iconFor(e.name, e.dir), fontSize = 36.sp)
             }
         }
         Text(e.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, textAlign = TextAlign.Center)

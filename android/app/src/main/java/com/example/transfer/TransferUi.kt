@@ -55,7 +55,7 @@ fun SimpleHome(app: TransferApp) {
 @Composable
 fun TransferList(list: List<TransferItem>, manager: TransferManager, modifier: Modifier = Modifier) {
     if (list.isEmpty()) {
-        Text("Files you send or receive will show up here.", modifier = modifier.padding(8.dp))
+        Text("No transfers yet. Files you send or receive show up here with their progress.", modifier = modifier.padding(8.dp))
         return
     }
     LazyColumn(modifier.fillMaxWidth()) {

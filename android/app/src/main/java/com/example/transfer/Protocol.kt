@@ -4,9 +4,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** What the PC shows in its QR code. */
-data class Pairing(val host: String, val port: Int, val key: String, val fp: String, val name: String) {
+data class Pairing(
+    val host: String,
+    val port: Int,
+    val key: String,
+    val fp: String,
+    val name: String,
+    /** Every address the PC offered; the phone uses whichever one answers. */
+    val hosts: List<String> = listOf(host),
+) {
     fun toJson(): String = JSONObject()
-        .put("v", 1).put("host", host).put("port", port)
+        .put("v", 1).put("host", host).put("hosts", hosts.toJsonArray()).put("port", port)
         .put("key", key).put("fp", fp).put("name", name)
         .toString()
 
@@ -16,6 +24,9 @@ data class Pairing(val host: String, val port: Int, val key: String, val fp: Str
             if (o.optInt("v") != 1) null
             else Pairing(
                 host = o.getString("host"),
+                hosts = (listOf(o.getString("host")) + o.optJSONArray("hosts").let { a ->
+                    if (a == null) emptyList() else List(a.length()) { a.getString(it) }
+                }).distinct(),
                 port = o.getInt("port"),
                 key = o.getString("key"),
                 fp = o.getString("fp").lowercase(),

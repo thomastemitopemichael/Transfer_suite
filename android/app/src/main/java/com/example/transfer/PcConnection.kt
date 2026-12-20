@@ -22,6 +22,10 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -66,6 +70,7 @@ class PcConnection(
     @Volatile private var wanted = false
     @Volatile private var attempts = 0
     private var reconnectJob: Job? = null
+    private var openJob: Job? = null
 
     fun connect(p: Pairing) {
         wanted = true
@@ -77,6 +82,7 @@ class PcConnection(
     fun disconnect() {
         wanted = false
         reconnectJob?.cancel()
+        openJob?.cancel()
         closeSocket()
         _state.value = ConnState.Idle
     }
@@ -86,6 +92,47 @@ class PcConnection(
         _state.value = ConnState.Connecting
         pairing = p
         uploadPort = 0
+        openJob?.cancel()
+        openJob = scope.launch {
+            // The PC may have several addresses (Wi-Fi, hotspot, virtual adapters): use the one that answers.
+            val hosts = (listOf(p.host) + p.hosts).distinct()
+            val (working, errors) = firstReachable(hosts, p.port)
+            if (!wanted) return@launch
+            if (working == null) {
+                connectionLost(
+                    "Can't reach the PC. " +
+                        hosts.joinToString("; ") { "$it: ${errors[it] ?: "no answer"}" }
+                )
+                return@launch
+            }
+            val target = if (working == p.host) p else p.copy(host = working).also { store.save(it) }
+            pairing = target
+            openSocket(target)
+        }
+    }
+
+    /** Tries every address at once and returns the first that accepts a TCP connection, or null. */
+    private suspend fun firstReachable(hosts: List<String>, port: Int): Pair<String?, Map<String, String>> {
+        val winner = CompletableDeferred<String?>()
+        val errors = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val left = AtomicInteger(hosts.size)
+        for (h in hosts) {
+            thread(isDaemon = true) {
+                val ok = try {
+                    Socket().use { it.connect(InetSocketAddress(h, port), 4_000) }
+                    true
+                } catch (e: Exception) {
+                    errors[h] = e.message ?: e.javaClass.simpleName
+                    false
+                }
+                if (ok) winner.complete(h)
+                if (left.decrementAndGet() == 0) winner.complete(null)
+            }
+        }
+        return winner.await() to errors
+    }
+
+    private fun openSocket(p: Pairing) {
         val tm = PinnedTrustManager(p.fp)
         val http = OkHttpClient.Builder()
             .sslSocketFactory(pinnedSocketFactory(tm), tm)
@@ -126,7 +173,11 @@ class PcConnection(
             if (attempts >= 2) {
                 val found = discovery.find(target.fp.take(16))
                 if (found != null && (found.first != target.host || found.second != target.port)) {
-                    target = target.copy(host = found.first, port = found.second)
+                    target = target.copy(
+                        host = found.first,
+                        port = found.second,
+                        hosts = (listOf(found.first) + target.hosts).distinct()
+                    )
                     store.save(target)
                 }
             }
