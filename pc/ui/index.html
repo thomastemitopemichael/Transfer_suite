@@ -85,6 +85,17 @@
   .dev { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
   .dev span.grow { flex: 1; }
   .muted { color: var(--muted); }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+           border-radius: 8px; padding: 3px 4px; max-width: 120px; cursor: pointer; }
+  .row .date { color: var(--muted); font-size: 12px; flex: none; width: 130px; text-align: right; }
+  .row .size { min-width: 56px; text-align: right; }
+  .bar input[type=search] { width: 100px; }
+  body.focus header, body.focus #queue { display: none; }
+  body.focus main { grid-template-columns: 1fr; padding-top: 12px; padding-bottom: 12px; }
+  body.focus main .pane:not(.maxed) { display: none; }
+  body.nodebug .techonly { display: none; }
+  label.chk { display: flex; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; }
+  #setDlg { width: 480px; }
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #222; color: #fff;
            padding: 8px 14px; border-radius: 10px; display: none; z-index: 80; max-width: 70vw; }
   #toast.bad { background: var(--bad); }
@@ -95,6 +106,8 @@
   <h1>Transfer</h1>
   <div id="chip" class="chip"><span class="dot"></span><span id="chipText">Waiting for phone</span></div>
   <button id="devBtn">Phones</button>
+  <button id="fsBtn" title="Full screen (F11)">⛶ Full screen</button>
+  <button id="setBtn">Settings</button>
 </header>
 
 <main>
@@ -118,12 +131,33 @@
   <h2>Pair a phone</h2>
   <div class="muted">Open Transfer on the phone and scan this code. After scanning, approve the phone here.</div>
   <div class="qr" id="qr"></div>
-  <div class="muted" id="addr" style="text-align:center"></div>
+  <div class="muted techonly" id="addr" style="text-align:center"></div>
   <h2 style="margin-top:16px">Paired phones</h2>
   <div id="devList"></div>
   <div class="muted" id="dest" style="margin-top:10px;word-break:break-all"></div>
-  <div class="muted" id="ver" style="margin-top:6px"></div>
+  <div class="muted techonly" id="ver" style="margin-top:6px"></div>
   <div class="actions"><button id="devClose">Close</button></div>
+</dialog>
+
+<dialog id="setDlg">
+  <h2>Settings</h2>
+  <label class="chk"><input type="checkbox" id="optConfirm"> Ask before closing Transfer</label>
+  <label class="chk"><input type="checkbox" id="optDebug"> Hide technical details (addresses, ports, error codes)</label>
+  <h2 style="margin-top:16px">Protected folders</h2>
+  <div class="muted">A protected folder and everything inside it is hidden and cannot be opened, sent, received, renamed or deleted through Transfer, from this PC or from a phone. The phone has its own list in its Settings.</div>
+  <div id="blockList" style="margin-top:8px"></div>
+  <div style="display:flex;gap:6px;margin-top:8px">
+    <input type="text" id="blockPath" placeholder="Paste a folder path, for example C:\Users\me\Private" style="flex:1">
+    <button id="blockAdd">Protect</button>
+  </div>
+  <div style="margin-top:6px"><button id="blockHere">Protect the folder open in the PC pane</button></div>
+  <div class="actions"><button id="setDone" class="primary">Done</button></div>
+</dialog>
+
+<dialog id="closeDlg">
+  <h2>Close Transfer?</h2>
+  <div id="closeText"></div>
+  <div class="actions"><button id="closeNo">Keep open</button><button id="closeYes" class="danger">Close</button></div>
 </dialog>
 
 <dialog id="approveDlg">
@@ -177,6 +211,35 @@ function toast(msg, bad) {
   const t = $("toast"); t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.style.display = "none"), bad ? 5000 : 2500);
 }
+const fmtDate = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const normPath = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+// Settings are kept by the app (see settings.rs); this is the copy the window works from.
+let settings = { confirm_close: true, hide_debug: true, blocked: [] };
+function errText(e) {
+  let t = String(e).replace(/^Error:\s*/, "");
+  if (settings.hide_debug) t = t.replace(/\s*\((os )?error \d+\)/gi, "");
+  return t;
+}
+
+const SORTS = [
+  ["name", "Name (A–Z)"], ["name-desc", "Name (Z–A)"], ["new", "Newest first"], ["old", "Oldest first"],
+  ["big", "Largest first"], ["small", "Smallest first"], ["type", "Type"],
+];
+function sortEntries(list, key) {
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  const order = {
+    name: byName,
+    "name-desc": (a, b) => byName(b, a),
+    new: (a, b) => (b.mtime || 0) - (a.mtime || 0) || byName(a, b),
+    old: (a, b) => (a.mtime || 0) - (b.mtime || 0) || byName(a, b),
+    big: (a, b) => b.size - a.size || byName(a, b),
+    small: (a, b) => a.size - b.size || byName(a, b),
+    type: (a, b) => ext(a.name).localeCompare(ext(b.name)) || byName(a, b),
+  }[key] || byName;
+  return list.slice().sort((a, b) => (b.dir - a.dir) || order(a, b));
+}
+
 const ext = (n) => (n.lastIndexOf(".") > 0 ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
 const IMG = new Set(["jpg","jpeg","png","gif","webp","bmp","heic"]);
 const VID = new Set(["mp4","mkv","mov","avi","webm","3gp"]);
@@ -294,10 +357,21 @@ class Pane {
     this.side = side; this.root = root; this.title = title;
     this.path = ""; this.parent = null; this.entries = []; this.view = [];
     this.sel = new Set(); this.anchor = null; this.searching = false; this.query = ""; this.seq = 0;
+    this.hist = []; this.hi = -1;
     this.build();
   }
   build() {
-    this.up = h("button", { text: "↑", title: "Up", onclick: () => this.parent && this.go(this.parent) });
+    this.backBtn = h("button", { text: "←", title: "Back (Alt+Left)", onclick: () => this.back() });
+    this.fwdBtn = h("button", { text: "→", title: "Forward (Alt+Right)", onclick: () => this.forward() });
+    this.up = h("button", { text: "↑", title: "Up one folder", onclick: () => this.parent && this.go(this.parent) });
+    this.sortSel = h("select", { title: "Sort by" }, ...SORTS.map(([v, l]) => h("option", { value: v, text: l })));
+    this.sortSel.value = localStorage.getItem("sort." + this.side) || "name";
+    this.sortSel.addEventListener("change", () => {
+      localStorage.setItem("sort." + this.side, this.sortSel.value);
+      if (this.entries.length) this.render();
+    });
+    this.maxBtn = h("button", { text: "⛶", title: "Fill the window with this pane", onclick: () => toggleFocus(this) });
+    this.updateNav();
     this.crumbEl = h("div", { class: "crumbs" });
     this.search = h("input", { type: "search", placeholder: "Search" });
     this.search.addEventListener("keydown", (e) => {
@@ -305,9 +379,9 @@ class Pane {
       if (e.key === "Escape") { this.search.value = ""; if (this.searching) this.refresh(); }
     });
     const bar = h("div", { class: "bar" },
-      h("span", { class: "title", text: this.title }), this.up, this.crumbEl, this.search,
+      h("span", { class: "title", text: this.title }), this.backBtn, this.fwdBtn, this.up, this.crumbEl, this.sortSel, this.search,
       h("button", { text: "New folder", onclick: () => this.newFolder() }),
-      h("button", { text: "⟳", title: "Refresh", onclick: () => this.refresh() }));
+      h("button", { text: "⟳", title: "Refresh", onclick: () => this.refresh() }), this.maxBtn);
     this.listEl = h("div", { class: "list", tabindex: "0" });
     this.foot = h("div", { class: "foot" });
     this.root.append(bar, this.listEl, this.foot);
@@ -329,17 +403,41 @@ class Pane {
     this.listEl.replaceChildren(h("div", { class: "empty" + (bad ? " err" : ""), text }));
     this.foot.textContent = ""; this.entries = []; this.view = [];
   }
-  async go(path) { this.search.value = ""; return this.load(path); }
+  async go(path) { this.search.value = ""; const ok = await this.load(path); if (ok) this.pushHist(); return ok; }
   async refresh() { this.search.value = ""; return this.load(this.path); }
+  pushHist() {
+    if (this.hist[this.hi] !== this.path) {
+      this.hist = this.hist.slice(0, this.hi + 1); this.hist.push(this.path); this.hi = this.hist.length - 1;
+    }
+    this.updateNav();
+  }
+  resetHist() { this.hist = []; this.hi = -1; this.updateNav(); }
+  async back() {
+    if (this.hi <= 0) return;
+    this.search.value = "";
+    if (await this.load(this.hist[this.hi - 1])) this.hi--;
+    this.updateNav();
+  }
+  async forward() {
+    if (this.hi >= this.hist.length - 1) return;
+    this.search.value = "";
+    if (await this.load(this.hist[this.hi + 1])) this.hi++;
+    this.updateNav();
+  }
+  updateNav() {
+    this.backBtn.disabled = this.hi <= 0;
+    this.fwdBtn.disabled = this.hi >= this.hist.length - 1;
+  }
   async load(path) {
-    if (this.side === "phone" && !phoneOnline) { this.message("Phone not connected. Open Transfer on your phone."); this.renderCrumbs(""); return; }
+    if (this.side === "phone" && !phoneOnline) { this.message("Phone not connected. Open Transfer on your phone."); this.renderCrumbs(""); return false; }
     const seq = ++this.seq;
     try {
       const r = await api[this.side].list(path);
-      if (seq !== this.seq) return;
+      if (seq !== this.seq) return false;
       this.path = r.path; this.parent = r.parent; this.entries = r.entries;
       this.searching = false; this.sel.clear(); this.anchor = null; this.render();
-    } catch (e) { if (seq === this.seq) this.message(String(e), true); }
+      return true;
+    } catch (e) { if (seq === this.seq) this.message(errText(e), true); return false; }
   }
   async runSearch(q) {
     if (!q) return this.refresh();
@@ -350,7 +448,7 @@ class Pane {
       if (seq !== this.seq) return;
       this.entries = r.entries; this.searching = true; this.sel.clear(); this.render();
       this.foot.textContent = r.entries.length + " result" + (r.entries.length === 1 ? "" : "s") + (r.entries.length >= 300 ? " (showing first 300)" : "");
-    } catch (e) { this.message(String(e), true); }
+    } catch (e) { this.message(errText(e), true); }
   }
   renderCrumbs(path) {
     this.crumbEl.replaceChildren();
@@ -359,10 +457,11 @@ class Pane {
       this.crumbEl.append(h("span", { class: "crumb", text: label, onclick: () => this.go(full) }));
     });
     this.up.disabled = !this.parent || this.searching;
+    this.updateNav();
   }
   render() {
     this.renderCrumbs(this.path);
-    this.view = this.entries;
+    this.view = sortEntries(this.entries, this.sortSel.value);
     if (!this.view.length) { this.message(this.searching ? "No matches." : "This folder is empty."); this.renderCrumbs(this.path); return; }
     const frag = document.createDocumentFragment();
     this.view.forEach((e, i) => frag.append(this.row(e, i)));
@@ -376,6 +475,7 @@ class Pane {
     const sub = this.searching ? h("div", { class: "sub", text: e.path }) : null;
     const row = h("div", { class: "row", draggable: "true", "data-i": String(i) },
       ico, h("div", { class: "main" }, h("div", { class: "name", text: e.name, title: e.name }), sub),
+      h("div", { class: "date", text: e.mtime ? fmtDate(e.mtime) : "" }),
       h("div", { class: "size", text: e.dir ? "" : fmtSize(e.size) }));
     row.addEventListener("click", (ev) => this.click(ev, i));
     row.addEventListener("dblclick", () => { setActive(this); this.open(e); });
@@ -429,17 +529,17 @@ class Pane {
   }
   async newFolder() {
     const name = await ask("New folder name", ""); if (!name) return;
-    try { await api[this.side].mkdir(this.path, name); await this.refresh(); } catch (e) { toast(String(e), true); }
+    try { await api[this.side].mkdir(this.path, name); await this.refresh(); } catch (e) { toast(errText(e), true); }
   }
   async rename() {
     const items = this.selected(); if (items.length !== 1) return;
     const name = await ask("Rename", items[0].name); if (!name || name === items[0].name) return;
-    try { await api[this.side].rename(items[0].path, name); await this.refresh(); } catch (e) { toast(String(e), true); }
+    try { await api[this.side].rename(items[0].path, name); await this.refresh(); } catch (e) { toast(errText(e), true); }
   }
   async remove() {
     const items = this.selected(); if (!items.length) return;
     if (!(await confirmDelete(items.length, items.map((x) => x.name)))) return;
-    try { await api[this.side].del(items.map((x) => x.path)); await this.refresh(); } catch (e) { toast(String(e), true); await this.refresh(); }
+    try { await api[this.side].del(items.map((x) => x.path)); await this.refresh(); } catch (e) { toast(errText(e), true); await this.refresh(); }
   }
 }
 let dragPaths = null;
@@ -452,6 +552,18 @@ function setActive(p) {
 }
 setActive(pcPane);
 
+let focusPane = null;
+function toggleFocus(pane) {
+  const on = !document.body.classList.contains("focus");
+  document.body.classList.toggle("focus", on);
+  focusPane = on ? pane : null;
+  [pcPane, phonePane].forEach((p) => {
+    p.root.classList.toggle("maxed", on && p === pane);
+    p.maxBtn.textContent = on && p === pane ? "✕" : "⛶";
+    p.maxBtn.title = on && p === pane ? "Back to two panes (Esc)" : "Fill the window with this pane";
+  });
+}
+
 async function transfer(fromSide, paths, destPath) {
   if (!phoneOnline) return toast("The phone is not connected", true);
   try {
@@ -459,7 +571,7 @@ async function transfer(fromSide, paths, destPath) {
     await invoke("phone_call", { op, args: { paths, dest: destPath } });
     toast("Sending " + paths.length + (paths.length === 1 ? " item" : " items") + " …");
     pollTransfers();
-  } catch (e) { toast(String(e), true); }
+  } catch (e) { toast(errText(e), true); }
 }
 
 // ------------------------------------------------------------------ context menu
@@ -475,6 +587,7 @@ function showMenu(ev, pane) {
     null,
     ["Rename", n === 1, () => pane.rename()],
     ["Delete", n > 0, () => pane.remove()],
+    ["Protect this folder", pane.side === "pc" && n === 1 && only?.dir, () => addBlock(only.path)],
     null,
     ["New folder", true, () => pane.newFolder()],
     ["Refresh", true, () => pane.refresh()],
@@ -494,7 +607,9 @@ document.addEventListener("scroll", hideMenu, true);
 
 // ------------------------------------------------------------------ keyboard
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || document.querySelector("dialog[open]")) return;
+  if (e.key === "F11") { e.preventDefault(); invoke("toggle_fullscreen"); return; }
+  if (e.key === "Escape" && focusPane && !document.querySelector("dialog[open]")) { toggleFocus(focusPane); return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || document.querySelector("dialog[open]")) return;
   const p = activePane; if (!p) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); p.copy(); }
@@ -503,15 +618,25 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Delete") { e.preventDefault(); p.remove(); }
   else if (e.key === "F2") { e.preventDefault(); p.rename(); }
   else if (e.key === "Enter") { const s = p.selected(); if (s.length === 1) p.open(s[0]); }
+  else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); p.back(); }
+  else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); p.forward(); }
   else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) { if (p.parent) p.go(p.parent); }
   else if (e.key === "F5") { e.preventDefault(); p.refresh(); }
+});
+
+// Mouse side buttons act as Back and Forward inside the active pane, not in the web view.
+document.addEventListener("mousedown", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+document.addEventListener("mouseup", (e) => {
+  if (!activePane || document.querySelector("dialog[open]")) return;
+  if (e.button === 3) { e.preventDefault(); activePane.back(); }
+  if (e.button === 4) { e.preventDefault(); activePane.forward(); }
 });
 
 // ------------------------------------------------------------------ transfer queue
 let lastDoneSig = "";
 let queueItems = [];
 async function control(op, id) {
-  try { await invoke("phone_call", { op, args: { tid: id } }); pollTransfers(); } catch (e) { toast(String(e), true); }
+  try { await invoke("phone_call", { op, args: { tid: id } }); pollTransfers(); } catch (e) { toast(errText(e), true); }
 }
 async function pollTransfers() {
   try { queueItems = await invoke("transfers"); } catch (e) { return; }
@@ -533,7 +658,7 @@ function qrow(t) {
   let info = dir + " · ";
   if (t.status === "Sending") info += pct + "% · " + (t.speed > 0 ? fmtSize(t.speed) + "/s · " : "") + fmtEta(t.eta);
   else if (t.status === "Done") info += "Done · " + fmtSize(t.size);
-  else if (t.status === "Failed") info += "Failed: " + (t.error || "error");
+  else if (t.status === "Failed") info += "Failed: " + errText(t.error || "error");
   else info += t.status;
   const btns = h("div", { class: "qbtn" });
   const add = (label, op, cls) => btns.append(h("button", { text: label, class: cls || "", onclick: () => control(op, t.id) }));
@@ -603,6 +728,57 @@ function renderDevices(paired) {
 $("devBtn").onclick = () => $("devDlg").showModal();
 $("devClose").onclick = () => $("devDlg").close();
 
+// ------------------------------------------------------------------ settings and closing
+function applySettings() {
+  $("optConfirm").checked = settings.confirm_close;
+  $("optDebug").checked = settings.hide_debug;
+  document.body.classList.toggle("nodebug", settings.hide_debug);
+  const box = $("blockList");
+  if (!settings.blocked.length) box.replaceChildren(h("div", { class: "muted", text: "No protected folders." }));
+  else box.replaceChildren(...settings.blocked.map((p) => h("div", { class: "dev" },
+    h("span", { class: "grow", style: "word-break:break-all", text: p }),
+    h("button", { text: "Remove", onclick: () => removeBlock(p) }))));
+}
+async function loadSettings() {
+  try { settings = await invoke("get_settings"); } catch (e) { /* keep defaults */ }
+  applySettings();
+}
+async function saveOption(key, value) {
+  try { settings = await invoke("set_setting", { key, value }); applySettings(); } catch (e) { toast(errText(e), true); }
+}
+function refreshPanes() { pcPane.refresh(); if (phoneOnline) phonePane.refresh(); }
+async function addBlock(path) {
+  if (!path) return;
+  const here = normPath(path) === normPath(pcPane.path);
+  try {
+    settings = await invoke("block_folder", { path });
+    applySettings(); $("blockPath").value = "";
+    toast("Folder protected");
+    if (here && pcPane.parent) pcPane.go(pcPane.parent); else refreshPanes();
+  } catch (e) { toast(errText(e), true); }
+}
+async function removeBlock(path) {
+  try { settings = await invoke("unblock_folder", { path }); applySettings(); refreshPanes(); } catch (e) { toast(errText(e), true); }
+}
+$("setBtn").onclick = () => $("setDlg").showModal();
+$("setDone").onclick = () => $("setDlg").close();
+$("optConfirm").onchange = (e) => saveOption("confirm_close", e.target.checked);
+$("optDebug").onchange = (e) => saveOption("hide_debug", e.target.checked);
+$("blockAdd").onclick = () => addBlock($("blockPath").value.trim());
+$("blockPath").onkeydown = (e) => { if (e.key === "Enter") addBlock($("blockPath").value.trim()); };
+$("blockHere").onclick = () => addBlock(pcPane.path);
+$("fsBtn").onclick = () => invoke("toggle_fullscreen");
+
+window.__TAURI__.event.listen("confirm-close", () => {
+  const active = queueItems.filter((t) => t.status === "Sending" || t.status === "Queued").length;
+  $("closeText").textContent = active
+    ? active + (active === 1 ? " transfer is" : " transfers are") + " still running and will stop. The phone will be disconnected."
+    : "The phone will be disconnected.";
+  const dlg = $("closeDlg"); if (!dlg.open) dlg.showModal();
+});
+$("closeYes").onclick = () => invoke("quit_app");
+$("closeNo").onclick = () => $("closeDlg").close();
+
 async function pollStatus() {
   try {
     const s = await invoke("status");
@@ -612,19 +788,20 @@ async function pollStatus() {
     phonePane.root.querySelector(".title").textContent = s.connected ? (s.device || "Phone") : "Phone";
     if (s.connected !== phoneOnline) {
       phoneOnline = s.connected;
-      if (phoneOnline) { thumbCache.clear(); phonePane.load(""); }
-      else { phonePane.message("Phone not connected. Open Transfer on your phone."); phonePane.parent = null; phonePane.renderCrumbs(""); }
+      if (phoneOnline) { thumbCache.clear(); phonePane.resetHist(); phonePane.go(""); }
+      else { phonePane.message("Phone not connected. Open Transfer on your phone."); phonePane.parent = null; phonePane.renderCrumbs(""); phonePane.resetHist(); }
     }
   } catch (e) { /* ignore */ }
 }
 
 (async () => {
+  await loadSettings();
   const p = await invoke("pairing_info");
   $("qr").innerHTML = p.qr_svg;
   $("addr").textContent = p.name + " · " + p.host.split(", ").join(" / ") + " · port " + p.port;
   $("dest").textContent = "Files from the phone's Send button are saved to " + p.dest;
   try { $("ver").textContent = "Transfer " + (await window.__TAURI__.app.getVersion()); } catch (e) { /* optional */ }
-  pcPane.load("");
+  pcPane.go("");
   phonePane.message("Phone not connected. Open Transfer on your phone.");
   await pollStatus(); await pollDevices(); await pollReceived(); await pollTransfers();
   if (!$("devList").querySelector(".dev")) $("devDlg").showModal();
