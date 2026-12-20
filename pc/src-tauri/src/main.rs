@@ -147,6 +147,42 @@ async fn bind(preferred: u16) -> std::io::Result<TcpListener> {
     }
 }
 
+/// Every IPv4 address of this PC the phone might reach, best guess first. `local_ip()` alone picks just
+/// one, which on Windows is often a virtual adapter (VPN, Hyper-V, WSL) rather than the Wi-Fi the phone is on.
+fn candidate_hosts() -> Vec<String> {
+    let mut found: Vec<(u8, String)> = Vec::new();
+    if let Ok(list) = local_ip_address::list_afinet_netifas() {
+        for (name, ip) in list {
+            if let std::net::IpAddr::V4(a) = ip {
+                if a.is_loopback() || a.is_link_local() || a.is_unspecified() {
+                    continue;
+                }
+                let n = name.to_lowercase();
+                let virtual_adapter = ["vethernet", "virtualbox", "vmware", "vbox", "wsl", "hyper-v", "docker", "loopback", "bluetooth", "tailscale", "zerotier", "vpn"]
+                    .iter()
+                    .any(|w| n.contains(w));
+                let rank = if virtual_adapter { 2 } else if a.is_private() { 0 } else { 1 };
+                found.push((rank, a.to_string()));
+            }
+        }
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    let mut out: Vec<String> = Vec::new();
+    for (_, ip) in found {
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    if out.is_empty() {
+        out.push(
+            local_ip_address::local_ip()
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|_| "127.0.0.1".to_string()),
+        );
+    }
+    out
+}
+
 /// Announce the PC on the local network so the phone can find it again if its address changes.
 fn advertise(name: &str, host: &str, port: u16, fingerprint: &str) -> Result<ServiceDaemon, Box<dyn Error>> {
     let daemon = ServiceDaemon::new()?;
@@ -183,12 +219,11 @@ fn main() {
             let port = listener.local_addr()?.port();
             let upload_listener = tauri::async_runtime::block_on(bind(0))?;
             let upload_port = upload_listener.local_addr()?.port();
-            let host = local_ip_address::local_ip()
-                .map(|ip| ip.to_string())
-                .unwrap_or_else(|_| "127.0.0.1".to_string());
+            let hosts = candidate_hosts();
+            let host = hosts.join(", ");
 
             let payload = json!({
-                "v": 1, "host": host, "port": port,
+                "v": 1, "host": hosts[0], "hosts": hosts, "port": port,
                 "key": key, "fp": identity.fingerprint, "name": name
             })
             .to_string();
@@ -208,7 +243,7 @@ fn main() {
             tauri::async_runtime::spawn(upload::run(shared.clone(), upload_listener, acceptor.clone()));
             tauri::async_runtime::spawn(server::run(shared.clone(), listener, acceptor, name.clone()));
 
-            let mdns = advertise(&name, &host, port, &identity.fingerprint)
+            let mdns = advertise(&name, &hosts.join(","), port, &identity.fingerprint)
                 .map_err(|e| eprintln!("mDNS advertising failed: {e}"))
                 .ok();
 
