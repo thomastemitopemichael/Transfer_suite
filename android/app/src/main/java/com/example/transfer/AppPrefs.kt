@@ -61,12 +61,12 @@ object AppPrefs {
         blocked = prefs.getStringSet("blocked", emptySet()).orEmpty().sorted()
     }
 
-    fun setConfirmClose(value: Boolean) {
+    fun changeConfirmClose(value: Boolean) {
         confirmClose = value
         prefs.edit().putBoolean("confirm_close", value).apply()
     }
 
-    fun setHideDebug(value: Boolean) {
+    fun changeHideDebug(value: Boolean) {
         hideDebug = value
         prefs.edit().putBoolean("hide_debug", value).apply()
     }

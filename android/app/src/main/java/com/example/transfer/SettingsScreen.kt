@@ -74,11 +74,11 @@ fun SettingsScreen(hasAccess: Boolean, version: String, onAllowAccess: () -> Uni
 
         CheckRow(
             "Ask before closing the app", "Shows a question when you press Back to leave Transfer.",
-            AppPrefs.confirmClose, AppPrefs::setConfirmClose
+            AppPrefs.confirmClose, AppPrefs::changeConfirmClose
         )
         CheckRow(
             "Hide technical (debug) messages", "Shows plain sentences instead of addresses, ports and error codes.",
-            AppPrefs.hideDebug, AppPrefs::setHideDebug
+            AppPrefs.hideDebug, AppPrefs::changeHideDebug
         )
 
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
