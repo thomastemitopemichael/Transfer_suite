@@ -1,0 +1,60 @@
+name: Android
+
+# Builds the APK. Runs on pushes and pull requests, and is reused by release.yml.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Decode signing keystore
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Warn when the APK is not release-signed
+        if: env.KEYSTORE_B64 == ''
+        run: echo "::warning::No ANDROID_KEYSTORE_B64 secret, so this APK is signed with the debug key. Fine for testing; use a real keystore for releases people update in place."
+
+      - name: Build release APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Check APK size (budget 8 MB)
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          size=$(stat -c%s "$apk")
+          echo "APK size: $size bytes"
+          echo "Android APK: $((size / 1024)) KiB (budget 8192 KiB)" >> "$GITHUB_STEP_SUMMARY"
+          test "$size" -lt 8388608
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transfer-android-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
