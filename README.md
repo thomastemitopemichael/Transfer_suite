@@ -1,4 +1,4 @@
-# Transfer: PC and Android file transfer (Phases 1-4)
+# Transfer: PC and Android file transfer (v1.0)
 
 Phone and PC on the same Wi-Fi, one connection, one file system.
 
@@ -31,6 +31,8 @@ pc/        Tauri 2 app for Windows (Rust backend, plain HTML UI)
   * Both need `Authorization: Bearer <device token>`.
 * The phone sends its queue to the PC as `evt` messages so the PC window shows it.
 
+For installing and using the apps, see [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Build
 
 Android (JDK 17):
@@ -47,6 +49,16 @@ PC (Rust stable, Node for the CLI):
 cd pc/src-tauri
 npx @tauri-apps/cli@2 dev      # or: build
 ```
+
+## Releasing
+
+```
+scripts/set-version.sh 1.0.0      # sets PC and Android versions together
+git commit -am "Release 1.0.0"
+git tag v1.0.0 && git push --tags
+```
+
+Pushing the tag runs `release.yml`: it checks the tag against the versions in the code (`scripts/check-version.sh`), builds the APK and the Windows installers in parallel, and publishes one GitHub Release with both, a `SHA256SUMS.txt`, and generated release notes. Ordinary pushes and pull requests run `android.yml` and `windows.yml` only. The APK has an 8 MB size budget that fails the build if exceeded. Dependabot proposes monthly updates for Actions, Gradle and Cargo.
 
 Release signing for the APK comes from the secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Without them the release APK is signed with the debug key. The Windows installer is unsigned, so SmartScreen will warn until a code-signing certificate is added.
 
