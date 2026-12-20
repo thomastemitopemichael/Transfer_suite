@@ -29,6 +29,7 @@ class TransferApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppPrefs.init(this)
         store = PairingStore(this)
         connection = PcConnection(this, store, Build.MODEL ?: "Android phone")
         transfers = TransferManager(this, connection)

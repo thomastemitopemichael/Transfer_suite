@@ -71,6 +71,7 @@ object FileOps {
         if (f != root && !f.path.startsWith(root.path + File.separator)) {
             throw IOException("That location is outside shared storage")
         }
+        if (AppPrefs.isBlocked(f)) throw IOException("This folder is protected in Transfer's settings")
         return f
     }
 
@@ -94,7 +95,8 @@ object FileOps {
     fun list(context: Context, path: String): Listing {
         requireAccess(context)
         val dir = resolve(path)
-        val children = dir.listFiles() ?: throw IOException("Cannot read this folder")
+        val children = (dir.listFiles() ?: throw IOException("Cannot read this folder"))
+            .filterNot { AppPrefs.isBlocked(it) } // protected folders are hidden completely
         val parent = if (dir == root()) null else dir.parentFile?.path
         return Listing(dir.path, parent, sorted(children.map { entry(it) }))
     }
@@ -118,6 +120,7 @@ object FileOps {
         requireAccess(context)
         val src = resolve(path)
         if (src == root()) throw IOException("Cannot rename this folder")
+        if (AppPrefs.touchesBlocked(src)) throw IOException("This item is, or contains, a protected folder")
         val dst = File(src.parentFile, safeName(newName))
         if (dst.exists()) throw IOException("A file or folder with that name already exists")
         if (!src.renameTo(dst)) throw IOException("Cannot rename")
@@ -128,6 +131,7 @@ object FileOps {
         for (p in paths) {
             val f = resolve(p)
             if (f == root()) throw IOException("Refusing to delete the storage root")
+            if (AppPrefs.touchesBlocked(f)) throw IOException("This item is, or contains, a protected folder")
             if (!f.deleteRecursively()) throw IOException("Could not delete ${f.name}")
         }
     }
@@ -143,6 +147,7 @@ object FileOps {
             while (stack.isNotEmpty() && out.size < 300) {
                 val (dir, depth) = stack.removeLast()
                 for (f in dir.listFiles().orEmpty()) {
+                    if (AppPrefs.isBlocked(f)) continue
                     if (f.name.lowercase().contains(q)) out.add(entry(f))
                     if (out.size >= 300) break
                     if (f.isDirectory && depth < 10) stack.add(f to depth + 1)

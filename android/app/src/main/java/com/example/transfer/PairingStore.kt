@@ -39,6 +39,13 @@ class PairingStore(context: Context) {
             prefs.edit().putBoolean("battery_dismissed", value).apply()
         }
 
+    /** The one-time "allow file access" explanation after install has been shown. */
+    var askedStorage: Boolean
+        get() = prefs.getBoolean("asked_storage", false)
+        set(value) {
+            prefs.edit().putBoolean("asked_storage", value).apply()
+        }
+
     var askedNotifications: Boolean
         get() = prefs.getBoolean("asked_notifications", false)
         set(value) {

@@ -39,6 +39,7 @@ class Downloader(private val conn: PcConnection) {
         val ctx = coroutineContext
         val names = parts(rel).ifEmpty { listOf("file") }
         val folder = folderFor(rel, destDir)
+        if (AppPrefs.isBlocked(folder)) throw IOException("This folder is protected in Transfer's settings")
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create ${folder.name}")
         val part = partFile(pcPath, size, rel, destDir)
 

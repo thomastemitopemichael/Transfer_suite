@@ -260,7 +260,7 @@ class TransferManager(context: Context, private val conn: PcConnection) {
     private fun expandPhone(src: Source.FromPhone): List<FileTask> {
         val root = FileOps.resolve(src.path)
         if (!root.exists()) throw IOException("${root.name} no longer exists")
-        val files = if (root.isDirectory) root.walkTopDown().filter { it.isFile }.toList() else listOf(root)
+        val files = if (root.isDirectory) root.walkTopDown().onEnter { !AppPrefs.isBlocked(it) }.filter { it.isFile && !AppPrefs.isBlocked(it) }.toList() else listOf(root)
         return files.map { f ->
             val rel = if (root.isDirectory) root.name + "/" + f.relativeTo(root).path.replace(File.separatorChar, '/') else f.name
             uploadTask(

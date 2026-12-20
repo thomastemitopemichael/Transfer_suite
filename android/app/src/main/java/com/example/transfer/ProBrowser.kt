@@ -2,6 +2,7 @@ package com.example.transfer
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.LruCache
 import android.widget.Toast
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -108,13 +112,80 @@ class BrowserState {
     var grid by mutableStateOf(false)
     var version by mutableIntStateOf(0)
 
-    fun go(p: String) {
+    private val backStack = ArrayList<String>()
+    private val forwardStack = ArrayList<String>()
+    var canBack by mutableStateOf(false)
+        private set
+    var canForward by mutableStateOf(false)
+        private set
+
+    private fun here() = dirPath.ifEmpty { path }
+
+    private fun jump(p: String) {
         path = p
         query = ""
         queryText = ""
         searching = false
         selected = emptySet()
         version++
+    }
+
+    private fun syncNav() {
+        canBack = backStack.isNotEmpty()
+        canForward = forwardStack.isNotEmpty()
+    }
+
+    /** Open a folder the person chose. Folders visited before stay reachable with Back. */
+    fun go(p: String) {
+        val cur = here()
+        if (cur != p) {
+            if (cur.isNotEmpty()) backStack.add(cur)
+            forwardStack.clear()
+        }
+        jump(p)
+        syncNav()
+    }
+
+    /** Start over at [p], forgetting history (for example after pairing again). */
+    fun reset(p: String = "") {
+        backStack.clear()
+        forwardStack.clear()
+        dirPath = ""
+        jump(p)
+        syncNav()
+    }
+
+    fun goBack(): Boolean {
+        val prev = backStack.removeLastOrNull() ?: return false
+        forwardStack.add(here())
+        jump(prev)
+        syncNav()
+        return true
+    }
+
+    fun goForward(): Boolean {
+        val next = forwardStack.removeLastOrNull() ?: return false
+        backStack.add(here())
+        jump(next)
+        syncNav()
+        return true
+    }
+
+    fun goUp(minPath: String?): Boolean {
+        val parent = listing?.parent ?: return false
+        if (query.isNotBlank() || (minPath != null && !parent.startsWith(minPath))) return false
+        go(parent)
+        return true
+    }
+
+    /**
+     * What the phone's Back button does inside a folder view: clear a selection, close search,
+     * go to the previous folder, then up one level. Returns false when there is nothing left to undo.
+     */
+    fun handleBack(minPath: String?): Boolean {
+        if (selected.isNotEmpty()) { selected = emptySet(); return true }
+        if (searching || query.isNotBlank()) { searching = false; queryText = ""; query = ""; return true }
+        return goBack() || goUp(minPath)
     }
 
     fun reload() {
@@ -177,11 +248,14 @@ fun FileBrowser(
     thumbs: Boolean,
     app: TransferApp,
     minPath: String?,
+    fullScreen: Boolean,
+    onToggleFullScreen: () -> Unit,
     onPaste: (Clip, String) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<Dlg?>(null) }
+    var sortMenu by remember { mutableStateOf(false) }
     val clip = app.clip
 
     LaunchedEffect(enabled, state.path, state.query, state.version) {
@@ -196,7 +270,7 @@ fun FileBrowser(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            state.error = e.message ?: "Could not open this folder"
+            state.error = AppPrefs.display(e.message, "Couldn't open this folder.")
         } finally {
             state.loading = false
         }
@@ -209,7 +283,7 @@ fun FileBrowser(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(ctx, e.message ?: "That did not work", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, AppPrefs.display(e.message, "That did not work"), Toast.LENGTH_LONG).show()
             }
             state.selected = emptySet()
             state.reload()
@@ -222,13 +296,18 @@ fun FileBrowser(
             return@Column
         }
         val listing = state.listing
+        val sortKey = AppPrefs.sortKey
+        val shown = remember(listing, sortKey) { listing?.let { sortEntries(it.entries, sortKey) }.orEmpty() }
 
-        // Path bar and tools
+        // Navigation row: back, forward, up and the path
+        val tight = PaddingValues(horizontal = 8.dp)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { state.goBack() }, enabled = state.canBack, contentPadding = tight) { Text("\u2190") }
+            TextButton(onClick = { state.goForward() }, enabled = state.canForward, contentPadding = tight) { Text("\u2192") }
             TextButton(
-                onClick = { listing?.parent?.let { state.go(it) } },
+                onClick = { state.goUp(minPath) },
                 enabled = listing?.parent != null && state.query.isBlank(),
-                contentPadding = PaddingValues(horizontal = 8.dp)
+                contentPadding = tight
             ) { Text("\u2191") }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 val visible = crumbs(state.dirPath).filter { minPath == null || it.second.startsWith(minPath) }
@@ -243,7 +322,9 @@ fun FileBrowser(
                 }
             }
             if (state.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            val tight = PaddingValues(horizontal = 8.dp)
+        }
+        // Tools row: search, sort, view, new folder, full screen
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(
                 onClick = {
                     state.searching = !state.searching
@@ -251,8 +332,21 @@ fun FileBrowser(
                 },
                 contentPadding = tight
             ) { Text("Search") }
+            Box {
+                TextButton(onClick = { sortMenu = true }, contentPadding = tight) { Text("Sort") }
+                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                    SortKey.entries.forEach { k ->
+                        DropdownMenuItem(
+                            text = { Text((if (k == AppPrefs.sortKey) "\u2713  " else "\u2003 ") + k.label) },
+                            onClick = { AppPrefs.setSort(k); sortMenu = false }
+                        )
+                    }
+                }
+            }
             TextButton(onClick = { state.grid = !state.grid }, contentPadding = tight) { Text(if (state.grid) "List" else "Grid") }
             TextButton(onClick = { dialog = Dlg.NewFolder }, contentPadding = tight) { Text("New") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onToggleFullScreen, contentPadding = tight) { Text(if (fullScreen) "Exit full screen" else "Full screen") }
         }
 
         if (state.searching) {
@@ -313,7 +407,7 @@ fun FileBrowser(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(8.dp)
                 ) {
-                    items(listing.entries, key = { it.path }) { e ->
+                    items(shown, key = { it.path }) { e ->
                         EntryCell(
                             e, e.path in state.selected, thumbs,
                             onClick = { if (state.selected.isNotEmpty()) state.toggle(e.path) else if (e.dir) state.go(e.path) },
@@ -322,7 +416,7 @@ fun FileBrowser(
                     }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(listing.entries, key = { it.path }) { e ->
+                    items(shown, key = { it.path }) { e ->
                         EntryRow(
                             e, e.path in state.selected, thumbs, showPath = state.query.isNotBlank(),
                             onClick = { if (state.selected.isNotEmpty()) state.toggle(e.path) else if (e.dir) state.go(e.path) },
@@ -400,7 +494,17 @@ private fun EntryRow(e: Entry, selected: Boolean, thumbs: Boolean, showPath: Boo
         }
         Column(Modifier.weight(1f)) {
             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            if (showPath) Text(e.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            if (showPath) {
+                Text(e.path, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            } else if (e.mtime > 0) {
+                Text(
+                    DateUtils.formatDateTime(
+                        ctx, e.mtime,
+                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH
+                    ),
+                    maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
+                )
+            }
         }
         if (!e.dir) Text(Formatter.formatShortFileSize(ctx, e.size), style = MaterialTheme.typography.bodySmall)
     }

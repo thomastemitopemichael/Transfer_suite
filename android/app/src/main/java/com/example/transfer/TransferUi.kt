@@ -122,7 +122,7 @@ private fun TransferRow(t: TransferItem, manager: TransferManager) {
                 style = MaterialTheme.typography.bodySmall
             )
             TStatus.Failed -> Text(
-                t.error ?: "Failed", color = MaterialTheme.colorScheme.error,
+                AppPrefs.display(t.error, "Failed. Tap Retry."), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall
             )
             TStatus.Canceled -> Text("$direction \u00B7 Canceled", style = MaterialTheme.typography.bodySmall)
