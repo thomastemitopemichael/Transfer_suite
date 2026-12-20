@@ -122,6 +122,7 @@
   <h2 style="margin-top:16px">Paired phones</h2>
   <div id="devList"></div>
   <div class="muted" id="dest" style="margin-top:10px;word-break:break-all"></div>
+  <div class="muted" id="ver" style="margin-top:6px"></div>
   <div class="actions"><button id="devClose">Close</button></div>
 </dialog>
 
@@ -179,6 +180,17 @@ function toast(msg, bad) {
 const ext = (n) => (n.lastIndexOf(".") > 0 ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
 const IMG = new Set(["jpg","jpeg","png","gif","webp","bmp","heic"]);
 const VID = new Set(["mp4","mkv","mov","avi","webm","3gp"]);
+const KINDS = [
+  ["🖼️", "jpg jpeg png gif webp bmp heic svg"], ["🎬", "mp4 mkv mov avi webm 3gp"], ["🎵", "mp3 m4a aac wav flac ogg opus"],
+  ["📕", "pdf"], ["📝", "doc docx txt rtf odt md"], ["📊", "xls xlsx csv ods"], ["📽️", "ppt pptx odp"],
+  ["🗜️", "zip rar 7z tar gz bz2 xz"], ["🤖", "apk"], ["🧾", "json xml html css js ts kt java py rs c cpp sh yml yaml"],
+];
+function iconFor(e) {
+  if (e.dir) return "📁";
+  const x = ext(e.name);
+  for (const [icon, list] of KINDS) if (list.split(" ").includes(x)) return icon;
+  return "📄";
+}
 const hasThumb = (e) => !e.dir && (IMG.has(ext(e.name)) || VID.has(ext(e.name)));
 
 function crumbs(path) {
@@ -359,7 +371,7 @@ class Pane {
     this.updateSel();
   }
   row(e, i) {
-    const ico = h("div", { class: "ico", text: e.dir ? "📁" : "📄" });
+    const ico = h("div", { class: "ico", text: iconFor(e) });
     if (this.side === "phone" && hasThumb(e)) { ico.dataset.path = e.path; io.observe(ico); }
     const sub = this.searching ? h("div", { class: "sub", text: e.path }) : null;
     const row = h("div", { class: "row", draggable: "true", "data-i": String(i) },
@@ -609,8 +621,9 @@ async function pollStatus() {
 (async () => {
   const p = await invoke("pairing_info");
   $("qr").innerHTML = p.qr_svg;
-  $("addr").textContent = p.name + " · " + p.host + ":" + p.port;
+  $("addr").textContent = p.name + " · " + p.host.split(", ").join(" / ") + " · port " + p.port;
   $("dest").textContent = "Files from the phone's Send button are saved to " + p.dest;
+  try { $("ver").textContent = "Transfer " + (await window.__TAURI__.app.getVersion()); } catch (e) { /* optional */ }
   pcPane.load("");
   phonePane.message("Phone not connected. Open Transfer on your phone.");
   await pollStatus(); await pollDevices(); await pollReceived(); await pollTransfers();
