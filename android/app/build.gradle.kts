@@ -12,8 +12,10 @@ android {
         applicationId = "com.example.transfer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 10000
+        versionName = "1.0.0"
+        // The UI is English only, so ship only English resources from the libraries.
+        resourceConfigurations += listOf("en")
     }
 
     // CI passes the keystore through environment variables. Without them the release build
@@ -57,8 +59,19 @@ android {
         // Lint is not part of the release build here; run ./gradlew lint separately if wanted.
         checkReleaseBuilds = false
     }
+    // Smaller APK: no dependency metadata blob, no build-time-only files.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
     packaging {
-        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += listOf(
+            "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/*.version",
+            "/META-INF/*.kotlin_module",
+            "/DebugProbesKt.bin",
+            "/kotlin-tooling-metadata.json"
+        )
     }
 }
 
