@@ -54,7 +54,7 @@ jobs:
           echo "Android APK: $((size / 1024)) KiB (budget 8192 KiB)" >> "$GITHUB_STEP_SUMMARY"
           test "$size" -lt 8388608
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: transfer-android-apk
           path: android/app/build/outputs/apk/release/app-release.apk
