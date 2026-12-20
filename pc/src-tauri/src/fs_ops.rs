@@ -70,6 +70,7 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
 
 pub fn stat(path: &str) -> Result<Value, String> {
     let p = PathBuf::from(path);
+    crate::settings::check(&p)?;
     let meta = fs::metadata(&p).map_err(|e| format!("Cannot read this item: {e}"))?;
     let e = entry_from(&p, &meta);
     Ok(json!({ "name": e.name, "path": e.path, "dir": e.dir, "size": e.size, "mtime": e.mtime }))
@@ -86,6 +87,7 @@ pub fn mkdir(parent: &str, name: &str) -> Result<(), String> {
 
 pub fn rename(path: &str, new_name: &str) -> Result<(), String> {
     let src = PathBuf::from(path);
+    crate::settings::check_not_touching(&src)?;
     let parent = src.parent().ok_or("Cannot rename this item")?;
     let dst = parent.join(sanitize_name(new_name));
     if dst.exists() {
@@ -98,6 +100,7 @@ pub fn delete(paths: &[String]) -> Result<(), String> {
     let home = dirs::home_dir();
     for p in paths {
         let pb = PathBuf::from(p);
+        crate::settings::check_not_touching(&pb)?;
         if pb.parent().is_none() || home.as_deref() == Some(pb.as_path()) {
             return Err("Refusing to delete this folder".into());
         }
@@ -123,6 +126,9 @@ pub fn search(root: &str, query: &str) -> Result<Vec<Entry>, String> {
         for item in rd.flatten() {
             let Ok(meta) = item.metadata() else { continue };
             let path = item.path();
+            if crate::settings::is_blocked(&path) {
+                continue;
+            }
             let name = item.file_name().to_string_lossy().to_lowercase();
             if name.contains(&q) {
                 out.push(entry_from(&path, &meta));

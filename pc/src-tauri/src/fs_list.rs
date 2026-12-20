@@ -57,7 +57,9 @@ pub fn resolve(path: &str) -> Result<PathBuf, String> {
     } else {
         PathBuf::from(path)
     };
-    dunce::canonicalize(&dir).map_err(|e| format!("Cannot open folder: {e}"))
+    let real = dunce::canonicalize(&dir).map_err(|e| format!("Cannot open folder: {e}"))?;
+    crate::settings::check(&real)?;
+    Ok(real)
 }
 
 pub fn list(path: &str) -> Result<Listing, String> {
@@ -67,6 +69,10 @@ pub fn list(path: &str) -> Result<Listing, String> {
     let mut entries = Vec::new();
     for item in rd.flatten() {
         let Ok(meta) = item.metadata() else { continue };
+        // Protected folders are hidden completely.
+        if crate::settings::is_blocked(&item.path()) {
+            continue;
+        }
         entries.push(entry_from(&item.path(), &meta));
     }
     sort_entries(&mut entries);

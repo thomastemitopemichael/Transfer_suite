@@ -229,6 +229,9 @@ async fn send_file<W: AsyncWrite + Unpin>(
     let Some(path) = query_param(&req.target, "path") else {
         return Ok(Some((400, json!({ "error": "Missing path" }))));
     };
+    if let Err(msg) = crate::settings::check(std::path::Path::new(&path)) {
+        return Ok(Some((403, json!({ "error": msg }))));
+    }
     let mut file = match File::open(&path).await {
         Ok(f) => f,
         Err(e) => return Ok(Some((404, json!({ "error": format!("Cannot open file: {e}") })))),
@@ -281,6 +284,7 @@ async fn respond<W: AsyncWrite + Unpin>(w: &mut W, code: u16, body: &str) -> std
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        403 => "Forbidden",
         416 => "Range Not Satisfiable",
         _ => "Internal Server Error",
     };

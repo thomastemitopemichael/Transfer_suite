@@ -3,6 +3,7 @@
 mod fs_list;
 mod fs_ops;
 mod server;
+mod settings;
 mod tls;
 mod upload;
 
@@ -13,7 +14,7 @@ use qrcode::{render::svg, QrCode};
 use rand::RngCore;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tokio::net::TcpListener;
 
 use server::{DeviceView, PendingView, Received, Shared, Status};
@@ -80,6 +81,47 @@ fn revoke_device(state: State<'_, AppState>, id: String) {
 #[tauri::command]
 async fn phone_call(state: State<'_, AppState>, op: String, args: Value) -> Result<Value, String> {
     state.shared.request_json(&op, args).await
+}
+
+// ---- settings and window ----
+
+#[tauri::command]
+fn get_settings() -> settings::Settings {
+    settings::get()
+}
+
+#[tauri::command]
+fn set_setting(key: String, value: bool) -> Result<settings::Settings, String> {
+    settings::update(|s| match key.as_str() {
+        "confirm_close" => s.confirm_close = value,
+        "hide_debug" => s.hide_debug = value,
+        _ => {}
+    })
+}
+
+#[tauri::command]
+async fn block_folder(path: String) -> Result<settings::Settings, String> {
+    tauri::async_runtime::spawn_blocking(move || settings::block(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn unblock_folder(path: String) -> Result<settings::Settings, String> {
+    settings::unblock(&path)
+}
+
+/// Close for real, after the window asked the person to confirm.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let now = window.is_fullscreen().map_err(|e| e.to_string())?;
+    window.set_fullscreen(!now).map_err(|e| e.to_string())?;
+    Ok(!now)
 }
 
 // ---- the PC's own file system, for the left pane ----
@@ -204,9 +246,19 @@ fn advertise(name: &str, host: &str, port: u16, fingerprint: &str) -> Result<Ser
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .on_window_event(|window, event| {
+            // Let the window ask "Close Transfer?" first, when the person wants that.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if settings::get().confirm_close {
+                    api.prevent_close();
+                    let _ = window.emit("confirm-close", ());
+                }
+            }
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             fs::create_dir_all(&dir)?;
+            settings::init(&dir);
 
             let identity = tls::load_or_create(&dir)?;
             let acceptor = tls::acceptor(&identity)?;
@@ -267,7 +319,13 @@ fn main() {
             pc_mkdir,
             pc_rename,
             pc_delete,
-            pc_search
+            pc_search,
+            get_settings,
+            set_setting,
+            block_folder,
+            unblock_folder,
+            quit_app,
+            toggle_fullscreen
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Transfer app");

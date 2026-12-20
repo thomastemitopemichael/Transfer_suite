@@ -382,6 +382,8 @@ impl Shared {
             return Err("Bad upload id".into());
         }
         let root = if dest.is_empty() {
+            crate::settings::check(&self.dest_dir)
+                .map_err(|_| "The folder for received files is protected in Transfer's settings".to_string())?;
             fs::create_dir_all(&self.dest_dir).map_err(|e| format!("Cannot create folder: {e}"))?;
             self.dest_dir.clone()
         } else {
@@ -421,6 +423,7 @@ impl Shared {
         for f in folders {
             dir.push(f);
         }
+        crate::settings::check(&dir)?;
         fs::create_dir_all(&dir).map_err(|e| format!("Cannot create folder: {e}"))?;
         let dest = fs_ops::unique_path(&dir, file_name);
         fs::rename(&part, &dest).map_err(|e| format!("Cannot save file: {e}"))?;
