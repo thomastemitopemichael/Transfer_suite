@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /** Items copied in the file manager, waiting to be pasted into the other tab. */
@@ -37,7 +36,7 @@ class TransferApp : Application() {
 
         // Keep the PC window's transfer list in step with the phone's queue.
         scope.launch {
-            transfers.items.conflate().collect { items ->
+            transfers.items.collect { items ->
                 connection.sendTransfers(items)
                 delay(500)
             }
