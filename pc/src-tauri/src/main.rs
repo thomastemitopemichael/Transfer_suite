@@ -1,0 +1,239 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod fs_list;
+mod fs_ops;
+mod server;
+mod tls;
+mod upload;
+
+use std::{error::Error, fs, path::Path, sync::Arc};
+
+use mdns_sd::{ServiceDaemon, ServiceInfo};
+use qrcode::{render::svg, QrCode};
+use rand::RngCore;
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{Manager, State};
+use tokio::net::TcpListener;
+
+use server::{DeviceView, PendingView, Received, Shared, Status};
+
+const PREFERRED_PORT: u16 = 47890;
+
+struct AppState {
+    shared: Arc<Shared>,
+    pairing: PairingInfo,
+    _mdns: Option<ServiceDaemon>,
+}
+
+#[derive(Clone, Serialize)]
+struct PairingInfo {
+    qr_svg: String,
+    host: String,
+    port: u16,
+    name: String,
+    dest: String,
+}
+
+#[derive(Serialize)]
+struct Devices {
+    paired: Vec<DeviceView>,
+    pending: Vec<PendingView>,
+}
+
+#[tauri::command]
+fn pairing_info(state: State<'_, AppState>) -> PairingInfo {
+    state.pairing.clone()
+}
+
+#[tauri::command]
+fn status(state: State<'_, AppState>) -> Status {
+    state.shared.status()
+}
+
+#[tauri::command]
+fn received(state: State<'_, AppState>) -> Vec<Received> {
+    state.shared.received()
+}
+
+#[tauri::command]
+fn transfers(state: State<'_, AppState>) -> Value {
+    state.shared.phone_transfers()
+}
+
+#[tauri::command]
+fn devices(state: State<'_, AppState>) -> Devices {
+    Devices { paired: state.shared.devices_view(), pending: state.shared.pending_view() }
+}
+
+#[tauri::command]
+fn approve_device(state: State<'_, AppState>, id: String, allow: bool) {
+    state.shared.resolve_approval(&id, allow);
+}
+
+#[tauri::command]
+fn revoke_device(state: State<'_, AppState>, id: String) {
+    state.shared.revoke(&id);
+}
+
+/// Send any request to the connected phone (list, mkdir, fetch, send, thumb, pause, ...).
+#[tauri::command]
+async fn phone_call(state: State<'_, AppState>, op: String, args: Value) -> Result<Value, String> {
+    state.shared.request_json(&op, args).await
+}
+
+// ---- the PC's own file system, for the left pane ----
+
+fn listing_json(l: fs_list::Listing) -> Value {
+    json!({ "path": l.path, "parent": l.parent, "entries": l.entries })
+}
+
+#[tauri::command]
+async fn pc_list(path: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || fs_list::list(&path).map(listing_json))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pc_mkdir(parent: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fs_ops::mkdir(&parent, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pc_rename(path: String, new_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fs_ops::rename(&path, &new_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pc_delete(paths: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fs_ops::delete(&paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pc_search(root: String, query: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_ops::search(&root, &query).map(|e| json!({ "path": root, "parent": null, "entries": e }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn load_or_create_key(dir: &Path) -> Result<String, Box<dyn Error>> {
+    let p = dir.join("pairing.key");
+    if let Ok(k) = fs::read_to_string(&p) {
+        let k = k.trim().to_string();
+        if k.len() == 64 {
+            return Ok(k);
+        }
+    }
+    let mut buf = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut buf);
+    let key = hex::encode(buf);
+    fs::write(&p, &key)?;
+    Ok(key)
+}
+
+async fn bind(preferred: u16) -> std::io::Result<TcpListener> {
+    match TcpListener::bind(("0.0.0.0", preferred)).await {
+        Ok(l) => Ok(l),
+        Err(_) => TcpListener::bind(("0.0.0.0", 0)).await,
+    }
+}
+
+/// Announce the PC on the local network so the phone can find it again if its address changes.
+fn advertise(name: &str, host: &str, port: u16, fingerprint: &str) -> Result<ServiceDaemon, Box<dyn Error>> {
+    let daemon = ServiceDaemon::new()?;
+    let label: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    let label = if label.is_empty() { "pc".to_string() } else { label };
+    let props = [("fp", &fingerprint[..16]), ("v", "1")];
+    let info = ServiceInfo::new(
+        "_transferpc._tcp.local.",
+        &label,
+        &format!("{label}.local."),
+        host,
+        port,
+        &props[..],
+    )?;
+    daemon.register(info)?;
+    Ok(daemon)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            fs::create_dir_all(&dir)?;
+
+            let identity = tls::load_or_create(&dir)?;
+            let acceptor = tls::acceptor(&identity)?;
+            let key = load_or_create_key(&dir)?;
+            let name = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "My PC".to_string());
+
+            let listener = tauri::async_runtime::block_on(bind(PREFERRED_PORT))?;
+            let port = listener.local_addr()?.port();
+            let upload_listener = tauri::async_runtime::block_on(bind(0))?;
+            let upload_port = upload_listener.local_addr()?.port();
+            let host = local_ip_address::local_ip()
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|_| "127.0.0.1".to_string());
+
+            let payload = json!({
+                "v": 1, "host": host, "port": port,
+                "key": key, "fp": identity.fingerprint, "name": name
+            })
+            .to_string();
+            let qr_svg = QrCode::new(payload.as_bytes())?
+                .render::<svg::Color>()
+                .min_dimensions(260, 260)
+                .build();
+
+            let dest = dirs::download_dir()
+                .or_else(dirs::home_dir)
+                .unwrap_or_else(|| dir.clone())
+                .join("Transfer");
+            let dest_text = dest.to_string_lossy().into_owned();
+            let shared = Arc::new(Shared::new(dest, dir.clone(), key));
+            shared.upload_port.store(upload_port, std::sync::atomic::Ordering::Relaxed);
+
+            tauri::async_runtime::spawn(upload::run(shared.clone(), upload_listener, acceptor.clone()));
+            tauri::async_runtime::spawn(server::run(shared.clone(), listener, acceptor, name.clone()));
+
+            let mdns = advertise(&name, &host, port, &identity.fingerprint)
+                .map_err(|e| eprintln!("mDNS advertising failed: {e}"))
+                .ok();
+
+            app.manage(AppState {
+                shared,
+                pairing: PairingInfo { qr_svg, host, port, name, dest: dest_text },
+                _mdns: mdns,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            pairing_info,
+            status,
+            received,
+            transfers,
+            devices,
+            approve_device,
+            revoke_device,
+            phone_call,
+            pc_list,
+            pc_mkdir,
+            pc_rename,
+            pc_delete,
+            pc_search
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the Transfer app");
+}
